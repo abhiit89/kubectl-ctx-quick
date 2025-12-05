@@ -1,0 +1,101 @@
+#!/bin/bash
+
+# kubectl-ctx-quick: A simple kubectl plugin to quickly switch between contexts
+# Usage: kubectl ctx-quick [context-name]
+
+set -e
+
+# Color codes for output
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+BLUE='\033[0;34m'
+NC='\033[0m' # No Color
+
+# Show help
+show_help() {
+    cat << EOF
+kubectl ctx-quick - Quickly switch Kubernetes contexts
+
+USAGE:
+  kubectl ctx-quick              # List all contexts interactively
+  kubectl ctx-quick [context]    # Switch to a specific context
+  kubectl ctx-quick --current    # Show current context
+  kubectl ctx-quick -h, --help   # Show this help message
+
+EXAMPLES:
+  kubectl ctx-quick                    # Interactive menu
+  kubectl ctx-quick docker-desktop     # Switch to docker-desktop
+  kubectl ctx-quick --current          # Display current context
+
+EOF
+}
+
+# Handle help flag
+if [[ "$1" == "-h" || "$1" == "--help" ]]; then
+    show_help
+    exit 0
+fi
+
+# Show current context
+if [[ "$1" == "--current" ]]; then
+    current=$(kubectl config current-context 2>/dev/null || echo "none")
+    echo -e "${BLUE}Current context:${NC} $current"
+    exit 0
+fi
+
+# If context name provided, switch to it
+if [[ -n "$1" ]]; then
+    if kubectl config use-context "$1" 2>/dev/null; then
+        echo -e "${GREEN}✓${NC} Switched to context: ${BLUE}$1${NC}"
+    else
+        echo -e "${RED}✗${NC} Context not found: $1" >&2
+        exit 1
+    fi
+    exit 0
+fi
+
+# Interactive mode: list contexts and let user choose
+echo -e "${BLUE}Available contexts:${NC}"
+contexts=$(kubectl config get-contexts --no-headers 2>/dev/null | awk '{print $2}')
+current=$(kubectl config current-context 2>/dev/null)
+
+# Build menu
+counter=1
+declare -a context_array
+while IFS= read -r ctx; do
+    if [[ -z "$ctx" ]]; then
+        continue
+    fi
+    context_array+=("$ctx")
+    if [[ "$ctx" == "$current" ]]; then
+        echo -e "  $counter) ${GREEN}✓${NC} $ctx (current)"
+    else
+        echo "  $counter) $ctx"
+    fi
+    ((counter++))
+done <<< "$contexts"
+
+# Exit if no contexts
+if [[ ${#context_array[@]} -eq 0 ]]; then
+    echo -e "${RED}No contexts found${NC}" >&2
+    exit 1
+fi
+
+# Prompt user
+echo ""
+read -p "Select a context (1-$((${#context_array[@]}))), or press Ctrl+C to cancel: " choice
+
+# Validate input
+if ! [[ "$choice" =~ ^[0-9]+$ ]] || [[ "$choice" -lt 1 ]] || [[ "$choice" -gt ${#context_array[@]} ]]; then
+    echo -e "${RED}Invalid selection${NC}" >&2
+    exit 1
+fi
+
+# Switch to selected context
+selected_ctx="${context_array[$((choice-1))]}"
+if kubectl config use-context "$selected_ctx" 2>/dev/null; then
+    echo -e "${GREEN}✓${NC} Switched to context: ${BLUE}$selected_ctx${NC}"
+else
+    echo -e "${RED}✗${NC} Failed to switch context" >&2
+    exit 1
+fi
